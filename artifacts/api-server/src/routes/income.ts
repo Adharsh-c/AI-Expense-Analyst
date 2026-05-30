@@ -1,12 +1,14 @@
 import { Router } from "express";
 import { db, incomeTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
+import { requireAuth } from "../middlewares/requireAuth";
 
 const router = Router();
 
-router.get("/income", async (req, res) => {
+router.get("/income", requireAuth, async (req, res) => {
   try {
-    const rows = await db.select().from(incomeTable).limit(1);
+    const userId = (req as any).userId;
+    const rows = await db.select().from(incomeTable).where(eq(incomeTable.userId, userId)).limit(1);
     if (rows.length === 0) {
       return res.status(404).json({ error: "No income set" });
     }
@@ -22,26 +24,27 @@ router.get("/income", async (req, res) => {
   }
 });
 
-router.post("/income", async (req, res) => {
+router.post("/income", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const { amount, currency = "USD" } = req.body;
     if (typeof amount !== "number" || amount <= 0) {
       return res.status(400).json({ error: "Invalid amount" });
     }
 
-    const existing = await db.select().from(incomeTable).limit(1);
+    const existing = await db.select().from(incomeTable).where(eq(incomeTable.userId, userId)).limit(1);
     let row;
     if (existing.length > 0) {
       const updated = await db
         .update(incomeTable)
         .set({ amount: amount.toString(), currency, updatedAt: new Date() })
-        .where(eq(incomeTable.id, existing[0].id))
+        .where(and(eq(incomeTable.id, existing[0].id), eq(incomeTable.userId, userId)))
         .returning();
       row = updated[0];
     } else {
       const inserted = await db
         .insert(incomeTable)
-        .values({ amount: amount.toString(), currency })
+        .values({ userId, amount: amount.toString(), currency })
         .returning();
       row = inserted[0];
     }

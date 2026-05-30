@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { db, expensesTable, incomeTable } from "@workspace/db";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { eq, sql } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
+import { requireAuth } from "../middlewares/requireAuth";
 
 const router = Router();
 
@@ -10,19 +11,22 @@ function getCurrentMonth() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
-router.post("/ai/analyze", async (req, res) => {
+router.post("/ai/analyze", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const month = req.body.month || getCurrentMonth();
-    const focusArea = req.body.focusArea || null;
 
-    const incomeRows = await db.select().from(incomeTable).limit(1);
+    const incomeRows = await db.select().from(incomeTable).where(eq(incomeTable.userId, userId)).limit(1);
     const income = incomeRows.length > 0 ? parseFloat(incomeRows[0].amount) : 0;
     const currency = incomeRows[0]?.currency || "USD";
 
     const expenses = await db
       .select()
       .from(expensesTable)
-      .where(sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ${month}`);
+      .where(and(
+        eq(expensesTable.userId, userId),
+        sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ${month}`
+      ));
 
     const totals = { needs: 0, wants: 0, savings: 0 };
     for (const e of expenses) {
@@ -30,14 +34,6 @@ router.post("/ai/analyze", async (req, res) => {
       if (cat in totals) totals[cat] += parseFloat(e.amount);
     }
     const totalSpent = totals.needs + totals.wants + totals.savings;
-
-    const expenseSummary = expenses.map((e) => ({
-      description: e.description,
-      amount: parseFloat(e.amount),
-      category: e.category,
-      subcategory: e.subcategory,
-      date: e.date,
-    }));
 
     const systemPrompt = `You are a sharp, empathetic personal finance advisor. You analyze expense data against the 50/30/20 budgeting rule (50% needs, 30% wants, 20% savings). You are honest, concise, and actionable. You highlight specific problem areas and give concrete suggestions. Do not use bullet points with dashes — use clean formatting with clear sections.`;
 
@@ -52,13 +48,12 @@ Spending by Category:
 - Savings: ${currency} ${totals.savings.toFixed(2)} (target: 20% = ${currency} ${(income * 0.2).toFixed(2)})
 
 All expenses this month:
-${expenseSummary.map((e) => `${e.date}: ${e.description} - ${currency} ${e.amount.toFixed(2)} [${e.category}${e.subcategory ? "/" + e.subcategory : ""}]`).join("\n")}
-${focusArea ? `\nFocus area: ${focusArea}` : ""}
+${expenses.map((e) => `${e.date}: ${e.description} - ${currency} ${parseFloat(e.amount).toFixed(2)} [${e.category}${e.subcategory ? "/" + e.subcategory : ""}]`).join("\n")}
 
 Please provide:
 1. A brief overall assessment of my 50/30/20 adherence
 2. Which categories are over/under budget and by how much
-3. 3-5 specific expenses that look unnecessary or could be reduced (be specific about which ones and why)
+3. 3-5 specific expenses that look unnecessary or could be reduced
 4. 3 concrete actionable steps I can take this month to improve
 5. A savings projection if I follow your advice`;
 
@@ -92,15 +87,16 @@ Please provide:
   }
 });
 
-router.post("/ai/flag-expense", async (req, res) => {
+router.post("/ai/flag-expense", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const { expenseId, description, amount, category } = req.body;
 
     if (!expenseId || !description || amount === undefined || !category) {
       return res.status(400).json({ error: "Missing required fields" });
     }
 
-    const incomeRows = await db.select().from(incomeTable).limit(1);
+    const incomeRows = await db.select().from(incomeTable).where(eq(incomeTable.userId, userId)).limit(1);
     const income = incomeRows.length > 0 ? parseFloat(incomeRows[0].amount) : 3000;
 
     const response = await openai.chat.completions.create({
@@ -119,7 +115,7 @@ router.post("/ai/flag-expense", async (req, res) => {
     });
 
     const text = response.choices[0]?.message?.content || "{}";
-    let result = { isFlagged: false, reason: null };
+    let result = { isFlagged: false, reason: null as string | null };
     try {
       result = JSON.parse(text.replace(/```json\n?|```/g, "").trim());
     } catch {}
@@ -128,7 +124,7 @@ router.post("/ai/flag-expense", async (req, res) => {
       await db
         .update(expensesTable)
         .set({ isFlagged: true, flagReason: result.reason })
-        .where(eq(expensesTable.id, expenseId));
+        .where(and(eq(expensesTable.id, expenseId), eq(expensesTable.userId, userId)));
     }
 
     res.json({

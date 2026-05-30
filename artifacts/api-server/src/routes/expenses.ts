@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { db, expensesTable } from "@workspace/db";
 import { eq, and, sql } from "drizzle-orm";
+import { requireAuth } from "../middlewares/requireAuth";
 
 const router = Router();
 
@@ -18,10 +19,11 @@ function formatExpense(row: typeof expensesTable.$inferSelect) {
   };
 }
 
-router.get("/expenses", async (req, res) => {
+router.get("/expenses", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const { month, category, flagged } = req.query as Record<string, string>;
-    const conditions = [];
+    const conditions = [eq(expensesTable.userId, userId)];
 
     if (month) {
       conditions.push(sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ${month}`);
@@ -33,9 +35,11 @@ router.get("/expenses", async (req, res) => {
       conditions.push(eq(expensesTable.isFlagged, flagged === "true"));
     }
 
-    const rows = conditions.length > 0
-      ? await db.select().from(expensesTable).where(and(...conditions)).orderBy(sql`${expensesTable.date} DESC`)
-      : await db.select().from(expensesTable).orderBy(sql`${expensesTable.date} DESC`);
+    const rows = await db
+      .select()
+      .from(expensesTable)
+      .where(and(...conditions))
+      .orderBy(sql`${expensesTable.date} DESC`);
 
     res.json(rows.map(formatExpense));
   } catch (err) {
@@ -43,8 +47,9 @@ router.get("/expenses", async (req, res) => {
   }
 });
 
-router.post("/expenses", async (req, res) => {
+router.post("/expenses", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const { description, amount, category, subcategory, date, isFlagged = false, flagReason } = req.body;
 
     if (!description || typeof amount !== "number" || !category || !date) {
@@ -54,6 +59,7 @@ router.post("/expenses", async (req, res) => {
     const inserted = await db
       .insert(expensesTable)
       .values({
+        userId,
         description,
         amount: amount.toString(),
         category,
@@ -70,12 +76,16 @@ router.post("/expenses", async (req, res) => {
   }
 });
 
-router.get("/expenses/:id", async (req, res) => {
+router.get("/expenses/:id", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const id = parseInt(req.params.id);
     if (isNaN(id)) return res.status(400).json({ error: "Invalid ID" });
 
-    const rows = await db.select().from(expensesTable).where(eq(expensesTable.id, id));
+    const rows = await db
+      .select()
+      .from(expensesTable)
+      .where(and(eq(expensesTable.id, id), eq(expensesTable.userId, userId)));
     if (rows.length === 0) return res.status(404).json({ error: "Expense not found" });
 
     res.json(formatExpense(rows[0]));
@@ -84,8 +94,9 @@ router.get("/expenses/:id", async (req, res) => {
   }
 });
 
-router.patch("/expenses/:id", async (req, res) => {
+router.patch("/expenses/:id", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const id = parseInt(req.params.id);
     if (isNaN(id)) return res.status(400).json({ error: "Invalid ID" });
 
@@ -102,7 +113,7 @@ router.patch("/expenses/:id", async (req, res) => {
     const updated = await db
       .update(expensesTable)
       .set(updates)
-      .where(eq(expensesTable.id, id))
+      .where(and(eq(expensesTable.id, id), eq(expensesTable.userId, userId)))
       .returning();
 
     if (updated.length === 0) return res.status(404).json({ error: "Expense not found" });
@@ -113,12 +124,16 @@ router.patch("/expenses/:id", async (req, res) => {
   }
 });
 
-router.delete("/expenses/:id", async (req, res) => {
+router.delete("/expenses/:id", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const id = parseInt(req.params.id);
     if (isNaN(id)) return res.status(400).json({ error: "Invalid ID" });
 
-    const deleted = await db.delete(expensesTable).where(eq(expensesTable.id, id)).returning();
+    const deleted = await db
+      .delete(expensesTable)
+      .where(and(eq(expensesTable.id, id), eq(expensesTable.userId, userId)))
+      .returning();
     if (deleted.length === 0) return res.status(404).json({ error: "Expense not found" });
 
     res.json({ success: true });

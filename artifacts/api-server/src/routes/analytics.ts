@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { db, expensesTable, incomeTable } from "@workspace/db";
 import { eq, and, sql } from "drizzle-orm";
+import { requireAuth } from "../middlewares/requireAuth";
 
 const router = Router();
 
@@ -9,17 +10,21 @@ function getCurrentMonth() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
-router.get("/analytics/summary", async (req, res) => {
+router.get("/analytics/summary", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const month = (req.query.month as string) || getCurrentMonth();
 
-    const incomeRows = await db.select().from(incomeTable).limit(1);
+    const incomeRows = await db.select().from(incomeTable).where(eq(incomeTable.userId, userId)).limit(1);
     const income = incomeRows.length > 0 ? parseFloat(incomeRows[0].amount) : 0;
 
     const expenses = await db
       .select()
       .from(expensesTable)
-      .where(sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ${month}`);
+      .where(and(
+        eq(expensesTable.userId, userId),
+        sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ${month}`
+      ));
 
     const totals = { needs: 0, wants: 0, savings: 0 };
     for (const e of expenses) {
@@ -54,14 +59,18 @@ router.get("/analytics/summary", async (req, res) => {
   }
 });
 
-router.get("/analytics/by-category", async (req, res) => {
+router.get("/analytics/by-category", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const month = (req.query.month as string) || getCurrentMonth();
 
     const expenses = await db
       .select()
       .from(expensesTable)
-      .where(sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ${month}`);
+      .where(and(
+        eq(expensesTable.userId, userId),
+        sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ${month}`
+      ));
 
     const totalSpent = expenses.reduce((sum, e) => sum + parseFloat(e.amount), 0);
 
@@ -90,9 +99,10 @@ router.get("/analytics/by-category", async (req, res) => {
   }
 });
 
-router.get("/analytics/trends", async (req, res) => {
+router.get("/analytics/trends", requireAuth, async (req, res) => {
   try {
-    const incomeRows = await db.select().from(incomeTable).limit(1);
+    const userId = (req as any).userId;
+    const incomeRows = await db.select().from(incomeTable).where(eq(incomeTable.userId, userId)).limit(1);
     const income = incomeRows.length > 0 ? parseFloat(incomeRows[0].amount) : 0;
 
     const months: string[] = [];
@@ -105,12 +115,13 @@ router.get("/analytics/trends", async (req, res) => {
     const expenses = await db
       .select()
       .from(expensesTable)
-      .where(sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ANY(${months})`);
+      .where(and(
+        eq(expensesTable.userId, userId),
+        sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ANY(${months})`
+      ));
 
     const trends = months.map((month) => {
-      const monthExpenses = expenses.filter(
-        (e) => e.date.substring(0, 7) === month
-      );
+      const monthExpenses = expenses.filter((e) => e.date.substring(0, 7) === month);
       const needs = monthExpenses.filter((e) => e.category === "needs").reduce((s, e) => s + parseFloat(e.amount), 0);
       const wants = monthExpenses.filter((e) => e.category === "wants").reduce((s, e) => s + parseFloat(e.amount), 0);
       const savings = monthExpenses.filter((e) => e.category === "savings").reduce((s, e) => s + parseFloat(e.amount), 0);
@@ -123,10 +134,11 @@ router.get("/analytics/trends", async (req, res) => {
   }
 });
 
-router.get("/analytics/flagged", async (req, res) => {
+router.get("/analytics/flagged", requireAuth, async (req, res) => {
   try {
+    const userId = (req as any).userId;
     const month = req.query.month as string | undefined;
-    const conditions = [eq(expensesTable.isFlagged, true)];
+    const conditions = [eq(expensesTable.userId, userId), eq(expensesTable.isFlagged, true)];
     if (month) {
       conditions.push(sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ${month}`);
     }

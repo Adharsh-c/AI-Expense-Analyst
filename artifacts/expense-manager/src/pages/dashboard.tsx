@@ -52,7 +52,7 @@ export default function Dashboard() {
           </p>
         </div>
         {flaggedCount > 0 && (
-          <Link href="/ai-advisor" className="inline-flex items-center gap-2 px-4 py-2 bg-destructive/10 text-destructive rounded-full font-medium text-sm hover:bg-destructive/20 transition-colors">
+          <Link href="/ai-advisor" className="inline-flex items-center gap-2 px-4 py-2 bg-destructive/10 text-destructive rounded-full font-medium text-sm hover:bg-destructive/20 transition-colors" data-testid="link-flagged-alert">
             <AlertTriangle className="h-4 w-4" />
             {flaggedCount} expenses need review
           </Link>
