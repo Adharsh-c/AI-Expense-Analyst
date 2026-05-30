@@ -1,22 +1,28 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: AI Expense Manager API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: income
+    description: Income management
+  - name: expenses
+    description: Expense tracking
+  - name: analytics
+    description: Analytics and insights
+  - name: ai
+    description: AI analysis
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,6 +30,268 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /income:
+    get:
+      operationId: getIncome
+      tags: [income]
+      summary: Get current income setting
+      responses:
+        "200":
+          description: Income record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Income"
+        "404":
+          description: No income set
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: setIncome
+      tags: [income]
+      summary: Set or update monthly income
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IncomeInput"
+      responses:
+        "200":
+          description: Income updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Income"
+
+  /expenses:
+    get:
+      operationId: listExpenses
+      tags: [expenses]
+      summary: List all expenses
+      parameters:
+        - name: month
+          in: query
+          schema:
+            type: ["string", "null"]
+          description: Filter by month (YYYY-MM)
+        - name: category
+          in: query
+          schema:
+            type: ["string", "null"]
+          description: Filter by category (needs/wants/savings)
+        - name: flagged
+          in: query
+          schema:
+            type: ["boolean", "null"]
+          description: Filter by AI-flagged status
+      responses:
+        "200":
+          description: List of expenses
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Expense"
+    post:
+      operationId: createExpense
+      tags: [expenses]
+      summary: Create a new expense
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExpenseInput"
+      responses:
+        "201":
+          description: Expense created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Expense"
+
+  /expenses/{id}:
+    get:
+      operationId: getExpense
+      tags: [expenses]
+      summary: Get a specific expense
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Expense details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Expense"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      operationId: updateExpense
+      tags: [expenses]
+      summary: Update an expense
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExpenseUpdate"
+      responses:
+        "200":
+          description: Updated expense
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Expense"
+    delete:
+      operationId: deleteExpense
+      tags: [expenses]
+      summary: Delete an expense
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  /analytics/summary:
+    get:
+      operationId: getAnalyticsSummary
+      tags: [analytics]
+      summary: Get 50/30/20 budget summary for a month
+      parameters:
+        - name: month
+          in: query
+          schema:
+            type: ["string", "null"]
+          description: Month (YYYY-MM), defaults to current
+      responses:
+        "200":
+          description: Budget summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BudgetSummary"
+
+  /analytics/by-category:
+    get:
+      operationId: getExpensesByCategory
+      tags: [analytics]
+      summary: Get expenses grouped by category
+      parameters:
+        - name: month
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Expenses by category
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CategoryBreakdown"
+
+  /analytics/trends:
+    get:
+      operationId: getExpenseTrends
+      tags: [analytics]
+      summary: Get monthly spending trends (last 6 months)
+      responses:
+        "200":
+          description: Monthly trends
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MonthlyTrend"
+
+  /analytics/flagged:
+    get:
+      operationId: getFlaggedExpenses
+      tags: [analytics]
+      summary: Get AI-flagged unwanted expenses
+      parameters:
+        - name: month
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Flagged expenses
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Expense"
+
+  /ai/analyze:
+    post:
+      operationId: analyzeExpenses
+      tags: [ai]
+      summary: Analyze expenses with AI and get suggestions (SSE stream)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnalyzeInput"
+      responses:
+        "200":
+          description: SSE stream of AI analysis
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /ai/flag-expense:
+    post:
+      operationId: flagExpenseWithAI
+      tags: [ai]
+      summary: Use AI to determine if an expense is unwanted/unnecessary
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FlagExpenseInput"
+      responses:
+        "200":
+          description: AI flagging result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlagExpenseResult"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +302,249 @@ components:
       required:
         - status
 
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+      required:
+        - success
+
+    Income:
+      type: object
+      properties:
+        id:
+          type: integer
+        amount:
+          type: number
+        currency:
+          type: string
+        updatedAt:
+          type: string
+      required:
+        - id
+        - amount
+        - currency
+        - updatedAt
+
+    IncomeInput:
+      type: object
+      properties:
+        amount:
+          type: number
+        currency:
+          type: string
+      required:
+        - amount
+
+    Expense:
+      type: object
+      properties:
+        id:
+          type: integer
+        description:
+          type: string
+        amount:
+          type: number
+        category:
+          type: string
+          description: "needs | wants | savings"
+        subcategory:
+          type: ["string", "null"]
+        date:
+          type: string
+          description: ISO date string
+        isFlagged:
+          type: boolean
+          description: AI-flagged as potentially unwanted
+        flagReason:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+      required:
+        - id
+        - description
+        - amount
+        - category
+        - date
+        - isFlagged
+        - createdAt
+
+    ExpenseInput:
+      type: object
+      properties:
+        description:
+          type: string
+        amount:
+          type: number
+        category:
+          type: string
+        subcategory:
+          type: ["string", "null"]
+        date:
+          type: string
+        isFlagged:
+          type: boolean
+        flagReason:
+          type: ["string", "null"]
+      required:
+        - description
+        - amount
+        - category
+        - date
+
+    ExpenseUpdate:
+      type: object
+      properties:
+        description:
+          type: string
+        amount:
+          type: number
+        category:
+          type: string
+        subcategory:
+          type: ["string", "null"]
+        date:
+          type: string
+        isFlagged:
+          type: boolean
+        flagReason:
+          type: ["string", "null"]
+
+    BudgetSummary:
+      type: object
+      properties:
+        month:
+          type: string
+        income:
+          type: number
+        totalSpent:
+          type: number
+        needs:
+          $ref: "#/components/schemas/BudgetCategory"
+        wants:
+          $ref: "#/components/schemas/BudgetCategory"
+        savings:
+          $ref: "#/components/schemas/BudgetCategory"
+      required:
+        - month
+        - income
+        - totalSpent
+        - needs
+        - wants
+        - savings
+
+    BudgetCategory:
+      type: object
+      properties:
+        allocated:
+          type: number
+          description: Amount allocated by 50/30/20 rule
+        spent:
+          type: number
+          description: Amount actually spent
+        percentage:
+          type: number
+          description: Percentage of income
+        target:
+          type: number
+          description: Target percentage (50, 30, or 20)
+        status:
+          type: string
+          description: "on_track | over_budget | under_budget"
+      required:
+        - allocated
+        - spent
+        - percentage
+        - target
+        - status
+
+    CategoryBreakdown:
+      type: object
+      properties:
+        category:
+          type: string
+        subcategory:
+          type: ["string", "null"]
+        total:
+          type: number
+        count:
+          type: integer
+        percentage:
+          type: number
+      required:
+        - category
+        - total
+        - count
+        - percentage
+
+    MonthlyTrend:
+      type: object
+      properties:
+        month:
+          type: string
+        income:
+          type: number
+        needs:
+          type: number
+        wants:
+          type: number
+        savings:
+          type: number
+        total:
+          type: number
+      required:
+        - month
+        - income
+        - needs
+        - wants
+        - savings
+        - total
+
+    AnalyzeInput:
+      type: object
+      properties:
+        month:
+          type: ["string", "null"]
+        focusArea:
+          type: ["string", "null"]
+          description: Specific area to focus analysis on
+      required: []
+
+    FlagExpenseInput:
+      type: object
+      properties:
+        expenseId:
+          type: integer
+        description:
+          type: string
+        amount:
+          type: number
+        category:
+          type: string
+      required:
+        - expenseId
+        - description
+        - amount
+        - category
+
+    FlagExpenseResult:
+      type: object
+      properties:
+        expenseId:
+          type: integer
+        isFlagged:
+          type: boolean
+        reason:
+          type: ["string", "null"]
+      required:
+        - expenseId
+        - isFlagged
