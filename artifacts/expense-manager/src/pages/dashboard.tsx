@@ -1,30 +1,48 @@
-import React from "react";
+import React, { useState, useEffect } from "react";
 import { format } from "date-fns";
 import { 
   useGetAnalyticsSummary, 
   useGetIncome,
   useListExpenses
 } from "@workspace/api-client-react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { ArrowUpRight, ArrowDownRight, AlertTriangle, Sparkles, Receipt } from "lucide-react";
+import { AlertTriangle, Sparkles, Receipt, ArrowDownLeft } from "lucide-react";
 import { Link } from "wouter";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import { cn } from "@/lib/utils";
+
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+
+interface ReceivedEntry {
+  id: number;
+  amount: number;
+  description: string;
+  fromPerson: string | null;
+  date: string;
+}
 
 export default function Dashboard() {
   const currentMonth = format(new Date(), "yyyy-MM");
   
   const { data: income } = useGetIncome();
   const { data: summary, isLoading: loadingSummary } = useGetAnalyticsSummary({ month: currentMonth });
-  const { data: expenses } = useListExpenses({ month: currentMonth });
+  const { data: expenses } = useListExpenses({ month: currentMonth } as any);
+  const [received, setReceived] = useState<ReceivedEntry[]>([]);
+
+  useEffect(() => {
+    fetch(`${BASE}/api/received-money?month=${currentMonth}`, { credentials: "include" })
+      .then((r) => r.ok ? r.json() : [])
+      .then(setReceived)
+      .catch(() => {});
+  }, [currentMonth]);
 
   const recentExpenses = expenses?.slice(0, 5) || [];
   const flaggedCount = expenses?.filter(e => e.isFlagged).length || 0;
+  const totalReceived = received.reduce((s, r) => s + r.amount, 0);
 
   if (loadingSummary) {
-    return <div className="p-8 animate-pulse flex space-x-4">Loading dashboard...</div>;
+    return <div className="p-8 text-muted-foreground animate-pulse">Loading dashboard...</div>;
   }
 
   const formatCurrency = (amount: number) => {
@@ -60,41 +78,61 @@ export default function Dashboard() {
       </header>
 
       {summary && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <Card className="md:col-span-1 border-none shadow-sm bg-card/50">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <Card className="border-none shadow-sm bg-card/50">
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
-                Total Income
+              <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                Monthly Income
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-4xl font-mono font-medium">{formatCurrency(summary.income)}</div>
+              <div className="text-3xl font-mono font-medium">{formatCurrency(summary.baseIncome ?? summary.income)}</div>
             </CardContent>
           </Card>
-          
-          <Card className="md:col-span-1 border-none shadow-sm bg-card/50">
+
+          {/* Money Received card */}
+          <Card className={cn("border-none shadow-sm", totalReceived > 0 ? "bg-green-50 border-green-100" : "bg-card/50")}>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
+              <CardTitle className="text-xs font-medium uppercase tracking-wider flex items-center gap-1.5"
+                style={{ color: totalReceived > 0 ? 'rgb(22 101 52)' : undefined }}
+              >
+                <ArrowDownLeft className="h-3.5 w-3.5" />
+                Money Received
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className={cn("text-3xl font-mono font-medium", totalReceived > 0 ? "text-green-700" : "text-muted-foreground")}>
+                {totalReceived > 0 ? `+${formatCurrency(totalReceived)}` : formatCurrency(0)}
+              </div>
+              {totalReceived > 0 && (
+                <p className="text-xs text-green-600 mt-1">Added to your income</p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border-none shadow-sm bg-card/50">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                 Total Spent
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-4xl font-mono font-medium text-foreground">
+              <div className="text-3xl font-mono font-medium">
                 {formatCurrency(summary.totalSpent)}
               </div>
             </CardContent>
           </Card>
 
-          <Card className="md:col-span-1 border-none shadow-sm bg-card/50 relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-bl-full -z-10" />
+          <Card className="border-none shadow-sm bg-card/50 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-primary/5 rounded-bl-full -z-10" />
             <CardHeader className="pb-2 flex flex-row items-center justify-between">
-              <CardTitle className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
+              <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                 Remaining
               </CardTitle>
-              <Sparkles className="h-4 w-4 text-primary/40" />
+              <Sparkles className="h-3.5 w-3.5 text-primary/40" />
             </CardHeader>
             <CardContent>
-              <div className="text-4xl font-mono font-medium">
+              <div className="text-3xl font-mono font-medium">
                 {formatCurrency(summary.income - summary.totalSpent)}
               </div>
             </CardContent>
@@ -105,34 +143,46 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* 50/30/20 Rule */}
         <div className="lg:col-span-2 space-y-6">
-          <div>
-            <h2 className="text-xl font-semibold mb-4">50/30/20 Allocation</h2>
-            {summary && (
-              <div className="grid gap-6">
-                <CategoryProgress 
-                  title="Needs" 
-                  data={summary.needs} 
-                  formatCurrency={formatCurrency}
-                  colorClass="bg-chart-1" 
-                  textColorClass="text-chart-1"
-                />
-                <CategoryProgress 
-                  title="Wants" 
-                  data={summary.wants} 
-                  formatCurrency={formatCurrency}
-                  colorClass="bg-chart-2" 
-                  textColorClass="text-chart-2"
-                />
-                <CategoryProgress 
-                  title="Savings" 
-                  data={summary.savings} 
-                  formatCurrency={formatCurrency}
-                  colorClass="bg-chart-3" 
-                  textColorClass="text-chart-3"
-                />
+          <h2 className="text-xl font-semibold">50/30/20 Allocation</h2>
+          {summary && (
+            <div className="grid gap-6">
+              <CategoryProgress title="Needs" data={summary.needs} formatCurrency={formatCurrency} colorClass="bg-chart-1" textColorClass="text-chart-1" />
+              <CategoryProgress title="Wants" data={summary.wants} formatCurrency={formatCurrency} colorClass="bg-chart-2" textColorClass="text-chart-2" />
+              <CategoryProgress title="Savings" data={summary.savings} formatCurrency={formatCurrency} colorClass="bg-chart-3" textColorClass="text-chart-3" />
+            </div>
+          )}
+
+          {/* Recent received payments */}
+          {received.length > 0 && (
+            <div>
+              <div className="flex justify-between items-center mb-3">
+                <h3 className="font-semibold flex items-center gap-2 text-green-700">
+                  <ArrowDownLeft className="h-4 w-4" />
+                  Recent Payments Received
+                </h3>
+                <Link href="/received-money" className="text-sm font-medium text-primary hover:underline">
+                  View all
+                </Link>
               </div>
-            )}
-          </div>
+              <Card className="border-green-100 bg-green-50/50">
+                <div className="divide-y divide-green-100">
+                  {received.slice(0, 3).map((r) => (
+                    <div key={r.id} className="flex items-center justify-between px-4 py-3">
+                      <div>
+                        <p className="text-sm font-medium">{r.description}</p>
+                        {r.fromPerson && (
+                          <p className="text-xs text-muted-foreground mt-0.5">from {r.fromPerson}</p>
+                        )}
+                      </div>
+                      <span className="font-mono text-sm font-semibold text-green-700">
+                        +{formatCurrency(r.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </div>
+          )}
         </div>
 
         {/* AI Insight & Ring */}
@@ -150,7 +200,7 @@ export default function Dashboard() {
               </p>
               <div className="mt-4">
                 <Link href="/ai-advisor" className="text-sm font-medium text-primary hover:underline flex items-center gap-1">
-                  Get full analysis <ArrowUpRight className="h-3 w-3" />
+                  Get full analysis <Sparkles className="h-3 w-3" />
                 </Link>
               </div>
             </CardContent>
@@ -193,7 +243,7 @@ export default function Dashboard() {
       {/* Recent Expenses */}
       <div>
         <div className="flex justify-between items-center mb-4">
-          <h2 className="text-xl font-semibold">Recent Activity</h2>
+          <h2 className="text-xl font-semibold">Recent Expenses</h2>
           <Link href="/expenses" className="text-sm font-medium text-primary hover:underline">
             View all
           </Link>

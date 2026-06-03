@@ -9,6 +9,7 @@ import {
   Settings,
   LogOut,
   User,
+  ArrowDownLeft,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ interface LayoutProps {
 const navItems = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/expenses", label: "Expenses", icon: Receipt },
+  { href: "/received-money", label: "Money Received", icon: ArrowDownLeft },
   { href: "/analytics", label: "Analytics", icon: LineChart },
   { href: "/ai-advisor", label: "AI Advisor", icon: Sparkles },
   { href: "/settings", label: "Settings", icon: Settings },
@@ -78,7 +80,7 @@ export function Layout({ children }: LayoutProps) {
           })}
         </nav>
 
-        {/* User section at bottom of sidebar */}
+        {/* User section */}
         <div className="border-t p-3">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -153,7 +155,6 @@ export function Layout({ children }: LayoutProps) {
               )}
             >
               <item.icon className="h-5 w-5" />
-              <span className="sr-only">{item.label}</span>
             </Link>
           );
         })}

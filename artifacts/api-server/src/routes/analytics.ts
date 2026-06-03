@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, expensesTable, incomeTable } from "@workspace/db";
+import { db, expensesTable, incomeTable, receivedMoneyTable } from "@workspace/db";
 import { eq, and, sql } from "drizzle-orm";
 import { requireAuth } from "../middlewares/requireAuth";
 
@@ -16,7 +16,18 @@ router.get("/analytics/summary", requireAuth, async (req, res) => {
     const month = (req.query.month as string) || getCurrentMonth();
 
     const incomeRows = await db.select().from(incomeTable).where(eq(incomeTable.userId, userId)).limit(1);
-    const income = incomeRows.length > 0 ? parseFloat(incomeRows[0].amount) : 0;
+    const baseIncome = incomeRows.length > 0 ? parseFloat(incomeRows[0].amount) : 0;
+
+    // Add received money for the month to effective income
+    const receivedRows = await db
+      .select()
+      .from(receivedMoneyTable)
+      .where(and(
+        eq(receivedMoneyTable.userId, userId),
+        sql`TO_CHAR(${receivedMoneyTable.date}::date, 'YYYY-MM') = ${month}`
+      ));
+    const totalReceived = receivedRows.reduce((s, r) => s + parseFloat(r.amount), 0);
+    const income = baseIncome + totalReceived;
 
     const expenses = await db
       .select()
@@ -49,6 +60,8 @@ router.get("/analytics/summary", requireAuth, async (req, res) => {
     res.json({
       month,
       income,
+      baseIncome,
+      totalReceived,
       totalSpent,
       needs: buildCategory("needs"),
       wants: buildCategory("wants"),
@@ -73,7 +86,6 @@ router.get("/analytics/by-category", requireAuth, async (req, res) => {
       ));
 
     const totalSpent = expenses.reduce((sum, e) => sum + parseFloat(e.amount), 0);
-
     const grouped: Record<string, { total: number; count: number }> = {};
     for (const e of expenses) {
       const key = e.subcategory ? `${e.category}::${e.subcategory}` : e.category;
@@ -103,7 +115,7 @@ router.get("/analytics/trends", requireAuth, async (req, res) => {
   try {
     const userId = (req as any).userId;
     const incomeRows = await db.select().from(incomeTable).where(eq(incomeTable.userId, userId)).limit(1);
-    const income = incomeRows.length > 0 ? parseFloat(incomeRows[0].amount) : 0;
+    const baseIncome = incomeRows.length > 0 ? parseFloat(incomeRows[0].amount) : 0;
 
     const months: string[] = [];
     const now = new Date();
@@ -112,20 +124,25 @@ router.get("/analytics/trends", requireAuth, async (req, res) => {
       months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
     }
 
-    const expenses = await db
-      .select()
-      .from(expensesTable)
-      .where(and(
+    const [expenses, received] = await Promise.all([
+      db.select().from(expensesTable).where(and(
         eq(expensesTable.userId, userId),
         sql`TO_CHAR(${expensesTable.date}::date, 'YYYY-MM') = ANY(${months})`
-      ));
+      )),
+      db.select().from(receivedMoneyTable).where(and(
+        eq(receivedMoneyTable.userId, userId),
+        sql`TO_CHAR(${receivedMoneyTable.date}::date, 'YYYY-MM') = ANY(${months})`
+      )),
+    ]);
 
     const trends = months.map((month) => {
-      const monthExpenses = expenses.filter((e) => e.date.substring(0, 7) === month);
-      const needs = monthExpenses.filter((e) => e.category === "needs").reduce((s, e) => s + parseFloat(e.amount), 0);
-      const wants = monthExpenses.filter((e) => e.category === "wants").reduce((s, e) => s + parseFloat(e.amount), 0);
-      const savings = monthExpenses.filter((e) => e.category === "savings").reduce((s, e) => s + parseFloat(e.amount), 0);
-      return { month, income, needs, wants, savings, total: needs + wants + savings };
+      const me = expenses.filter((e) => e.date.substring(0, 7) === month);
+      const mr = received.filter((r) => r.date.substring(0, 7) === month);
+      const totalReceived = mr.reduce((s, r) => s + parseFloat(r.amount), 0);
+      const needs = me.filter((e) => e.category === "needs").reduce((s, e) => s + parseFloat(e.amount), 0);
+      const wants = me.filter((e) => e.category === "wants").reduce((s, e) => s + parseFloat(e.amount), 0);
+      const savings = me.filter((e) => e.category === "savings").reduce((s, e) => s + parseFloat(e.amount), 0);
+      return { month, income: baseIncome + totalReceived, needs, wants, savings, total: needs + wants + savings };
     });
 
     res.json(trends);

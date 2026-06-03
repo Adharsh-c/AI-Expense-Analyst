@@ -14,6 +14,7 @@ import Analytics from "@/pages/analytics";
 import AiAdvisor from "@/pages/ai-advisor";
 import Settings from "@/pages/settings";
 import Landing from "@/pages/landing";
+import ReceivedMoney from "@/pages/received-money";
 
 const queryClient = new QueryClient();
 
@@ -150,6 +151,7 @@ function AppRoutes() {
             <Route path="/dashboard" component={Dashboard} />
             <Route path="/expenses" component={Expenses} />
             <Route path="/analytics" component={Analytics} />
+            <Route path="/received-money" component={ReceivedMoney} />
             <Route path="/ai-advisor" component={AiAdvisor} />
             <Route path="/settings" component={Settings} />
             <Route component={NotFound} />
