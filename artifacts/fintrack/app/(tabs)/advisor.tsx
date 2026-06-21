@@ -650,11 +650,12 @@ export default function AdvisorScreen() {
         renderItem={({ item }) => <ChatBubble msg={item} colors={colors} />}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={listEmpty}
+        style={{ flex: 1 }}
         contentContainerStyle={{
           padding: 16,
           gap: 12,
           flexGrow: 1,
-          paddingBottom: 16,
+          paddingBottom: 24,
         }}
         showsVerticalScrollIndicator={false}
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
@@ -664,7 +665,7 @@ export default function AdvisorScreen() {
       <View style={[styles.inputBar, {
         backgroundColor: colors.background,
         borderTopColor: colors.border,
-        paddingBottom: insets.bottom + (Platform.OS === "web" ? 34 : 0) + 8,
+        paddingBottom: insets.bottom + (Platform.OS === "web" ? 84 : 16) + 8,
       }]}>
         <View style={[styles.inputWrapper, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <TextInput
