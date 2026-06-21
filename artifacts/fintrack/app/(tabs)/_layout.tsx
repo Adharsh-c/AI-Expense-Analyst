@@ -23,6 +23,10 @@ function NativeTabLayout() {
         <Icon sf={{ default: "chart.pie", selected: "chart.pie.fill" }} />
         <Label>Budget</Label>
       </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="advisor">
+        <Icon sf={{ default: "brain", selected: "brain.fill" }} />
+        <Label>Advisor</Label>
+      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings">
         <Icon sf={{ default: "gearshape", selected: "gearshape.fill" }} />
         <Label>Settings</Label>
@@ -99,6 +103,18 @@ function ClassicTabLayout() {
               <SymbolView name="chart.pie.fill" tintColor={color} size={22} />
             ) : (
               <Feather name="pie-chart" size={22} color={color} />
+            ),
+        }}
+      />
+      <Tabs.Screen
+        name="advisor"
+        options={{
+          title: "Advisor",
+          tabBarIcon: ({ color }) =>
+            isIOS ? (
+              <SymbolView name="brain" tintColor={color} size={22} />
+            ) : (
+              <Feather name="cpu" size={22} color={color} />
             ),
         }}
       />
