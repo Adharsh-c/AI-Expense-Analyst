@@ -5,7 +5,7 @@ import { Icon, Label, NativeTabs } from "expo-router/unstable-native-tabs";
 import { SymbolView } from "expo-symbols";
 import { Feather } from "@expo/vector-icons";
 import React from "react";
-import { Platform, StyleSheet, View, useColorScheme } from "react-native";
+import { Platform, StyleSheet, View, useColorScheme, useWindowDimensions } from "react-native";
 import { useColors } from "@/hooks/useColors";
 
 function NativeTabLayout() {
@@ -38,9 +38,13 @@ function NativeTabLayout() {
 function ClassicTabLayout() {
   const colors = useColors();
   const colorScheme = useColorScheme();
+  const { width } = useWindowDimensions();
   const isDark = colorScheme === "dark";
   const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
+  const isNarrow = width < 390;
+
+  const TAB_BAR_HEIGHT = isNarrow ? 72 : 80;
 
   return (
     <Tabs
@@ -48,13 +52,22 @@ function ClassicTabLayout() {
         headerShown: false,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.mutedForeground,
+        tabBarLabelStyle: {
+          fontSize: isNarrow ? 9 : 11,
+          fontFamily: "Inter_500Medium",
+          marginBottom: isNarrow ? 2 : 4,
+        },
+        tabBarIconStyle: {
+          marginTop: isNarrow ? 2 : 4,
+        },
         tabBarStyle: {
           position: "absolute",
           backgroundColor: isIOS ? "transparent" : colors.background,
-          borderTopWidth: isWeb ? 1 : 0,
+          borderTopWidth: 1,
           borderTopColor: colors.border,
           elevation: 0,
-          ...(isWeb ? { height: 84 } : {}),
+          height: isWeb ? TAB_BAR_HEIGHT + 4 : TAB_BAR_HEIGHT,
+          paddingBottom: isWeb ? 8 : 4,
         },
         tabBarBackground: () =>
           isIOS ? (
@@ -64,9 +77,7 @@ function ClassicTabLayout() {
               style={StyleSheet.absoluteFill}
             />
           ) : isWeb ? (
-            <View
-              style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}
-            />
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]} />
           ) : null,
       }}
     >
@@ -76,9 +87,9 @@ function ClassicTabLayout() {
           title: "Overview",
           tabBarIcon: ({ color }) =>
             isIOS ? (
-              <SymbolView name="chart.bar.fill" tintColor={color} size={22} />
+              <SymbolView name="chart.bar.fill" tintColor={color} size={isNarrow ? 20 : 22} />
             ) : (
-              <Feather name="bar-chart-2" size={22} color={color} />
+              <Feather name="bar-chart-2" size={isNarrow ? 20 : 22} color={color} />
             ),
         }}
       />
@@ -88,9 +99,9 @@ function ClassicTabLayout() {
           title: "Transactions",
           tabBarIcon: ({ color }) =>
             isIOS ? (
-              <SymbolView name="list.bullet.rectangle" tintColor={color} size={22} />
+              <SymbolView name="list.bullet.rectangle" tintColor={color} size={isNarrow ? 20 : 22} />
             ) : (
-              <Feather name="list" size={22} color={color} />
+              <Feather name="list" size={isNarrow ? 20 : 22} color={color} />
             ),
         }}
       />
@@ -100,9 +111,9 @@ function ClassicTabLayout() {
           title: "Budget",
           tabBarIcon: ({ color }) =>
             isIOS ? (
-              <SymbolView name="chart.pie.fill" tintColor={color} size={22} />
+              <SymbolView name="chart.pie.fill" tintColor={color} size={isNarrow ? 20 : 22} />
             ) : (
-              <Feather name="pie-chart" size={22} color={color} />
+              <Feather name="pie-chart" size={isNarrow ? 20 : 22} color={color} />
             ),
         }}
       />
@@ -112,9 +123,9 @@ function ClassicTabLayout() {
           title: "Advisor",
           tabBarIcon: ({ color }) =>
             isIOS ? (
-              <SymbolView name="brain" tintColor={color} size={22} />
+              <SymbolView name="brain" tintColor={color} size={isNarrow ? 20 : 22} />
             ) : (
-              <Feather name="cpu" size={22} color={color} />
+              <Feather name="cpu" size={isNarrow ? 20 : 22} color={color} />
             ),
         }}
       />
@@ -124,9 +135,9 @@ function ClassicTabLayout() {
           title: "Settings",
           tabBarIcon: ({ color }) =>
             isIOS ? (
-              <SymbolView name="gearshape.fill" tintColor={color} size={22} />
+              <SymbolView name="gearshape.fill" tintColor={color} size={isNarrow ? 20 : 22} />
             ) : (
-              <Feather name="settings" size={22} color={color} />
+              <Feather name="settings" size={isNarrow ? 20 : 22} color={color} />
             ),
         }}
       />

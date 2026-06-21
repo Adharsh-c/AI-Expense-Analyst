@@ -82,17 +82,19 @@ function getDaysInMonth() {
 }
 
 function computeNoSpendStreak(transactions: Transaction[]): number {
+  if (transactions.length === 0) return 0;
   const today = new Date();
   let streak = 0;
   for (let i = 0; i < 60; i++) {
     const d = new Date(today);
     d.setDate(today.getDate() - i);
     const dateStr = d.toISOString().split("T")[0];
+    const hasActivity = transactions.some((t) => t.date === dateStr);
     const hasWants = transactions.some(
       (t) => t.category === "wants" && t.date === dateStr
     );
     if (hasWants) break;
-    streak++;
+    if (hasActivity) streak++;
   }
   return streak;
 }
