@@ -22,6 +22,13 @@ export interface FinanceSettings {
   savingsGoalTarget: number;
 }
 
+export interface DetectedSubscription {
+  merchant: string;
+  count: number;
+  monthlyEstimate: number;
+  lastDate: string;
+}
+
 interface FinanceContextType {
   transactions: Transaction[];
   settings: FinanceSettings;
@@ -30,6 +37,8 @@ interface FinanceContextType {
   updateTransaction: (id: string, updates: Partial<Transaction>) => void;
   updateSettings: (s: Partial<FinanceSettings>) => void;
   clearAllData: () => void;
+  setReminder: (merchant: string) => void;
+  reminders: Record<string, boolean>;
   currentMonthTransactions: Transaction[];
   netBalance: number;
   dailyBurnRate: number;
@@ -38,11 +47,15 @@ interface FinanceContextType {
   needsSpent: number;
   wantsSpent: number;
   savingsSpent: number;
+  noSpendStreak: number;
+  streakUnlock: string | null;
+  detectedSubscriptions: DetectedSubscription[];
   isLoaded: boolean;
 }
 
 const STORAGE_KEY_TXN = "fintrack_transactions";
 const STORAGE_KEY_SETTINGS = "fintrack_settings";
+const STORAGE_KEY_REMINDERS = "fintrack_reminders";
 
 const DEFAULT_SETTINGS: FinanceSettings = {
   salary: 0,
@@ -68,20 +81,69 @@ function getDaysInMonth() {
   return new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
 }
 
+function computeNoSpendStreak(transactions: Transaction[]): number {
+  const today = new Date();
+  let streak = 0;
+  for (let i = 0; i < 60; i++) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    const dateStr = d.toISOString().split("T")[0];
+    const hasWants = transactions.some(
+      (t) => t.category === "wants" && t.date === dateStr
+    );
+    if (hasWants) break;
+    streak++;
+  }
+  return streak;
+}
+
+function detectSubscriptions(transactions: Transaction[]): DetectedSubscription[] {
+  const map: Record<string, { count: number; total: number; lastDate: string }> = {};
+  transactions
+    .filter((t) => t.category === "wants")
+    .forEach((t) => {
+      const key = t.merchant.toLowerCase().trim();
+      if (!map[key]) map[key] = { count: 0, total: 0, lastDate: t.date };
+      map[key].count++;
+      map[key].total += t.amount;
+      if (t.date > map[key].lastDate) map[key].lastDate = t.date;
+    });
+
+  return Object.entries(map)
+    .filter(([, v]) => v.count >= 2)
+    .map(([merchant, v]) => ({
+      merchant: merchant.charAt(0).toUpperCase() + merchant.slice(1),
+      count: v.count,
+      monthlyEstimate: v.total,
+      lastDate: v.lastDate,
+    }))
+    .sort((a, b) => b.monthlyEstimate - a.monthlyEstimate)
+    .slice(0, 4);
+}
+
+function getStreakUnlock(streak: number): string | null {
+  if (streak >= 10) return "FOCUS_MODE";
+  if (streak >= 5) return "DARK_MODE";
+  return null;
+}
+
 export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [settings, setSettings] = useState<FinanceSettings>(DEFAULT_SETTINGS);
+  const [reminders, setRemindersState] = useState<Record<string, boolean>>({});
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
     async function load() {
       try {
-        const [txnRaw, settingsRaw] = await Promise.all([
+        const [txnRaw, settingsRaw, remindersRaw] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEY_TXN),
           AsyncStorage.getItem(STORAGE_KEY_SETTINGS),
+          AsyncStorage.getItem(STORAGE_KEY_REMINDERS),
         ]);
         if (txnRaw) setTransactions(JSON.parse(txnRaw));
         if (settingsRaw) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(settingsRaw) });
+        if (remindersRaw) setRemindersState(JSON.parse(remindersRaw));
       } catch {}
       setIsLoaded(true);
     }
@@ -96,46 +158,67 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     await AsyncStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(s));
   }, []);
 
-  const addTransaction = useCallback((t: Omit<Transaction, "id">) => {
-    const newTxn: Transaction = {
-      ...t,
-      id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
-    };
-    setTransactions((prev) => {
-      const updated = [newTxn, ...prev];
-      saveTransactions(updated);
-      return updated;
-    });
-  }, [saveTransactions]);
+  const addTransaction = useCallback(
+    (t: Omit<Transaction, "id">) => {
+      const newTxn: Transaction = {
+        ...t,
+        id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
+      };
+      setTransactions((prev) => {
+        const updated = [newTxn, ...prev];
+        saveTransactions(updated);
+        return updated;
+      });
+    },
+    [saveTransactions]
+  );
 
-  const deleteTransaction = useCallback((id: string) => {
-    setTransactions((prev) => {
-      const updated = prev.filter((t) => t.id !== id);
-      saveTransactions(updated);
-      return updated;
-    });
-  }, [saveTransactions]);
+  const deleteTransaction = useCallback(
+    (id: string) => {
+      setTransactions((prev) => {
+        const updated = prev.filter((t) => t.id !== id);
+        saveTransactions(updated);
+        return updated;
+      });
+    },
+    [saveTransactions]
+  );
 
-  const updateTransaction = useCallback((id: string, updates: Partial<Transaction>) => {
-    setTransactions((prev) => {
-      const updated = prev.map((t) => (t.id === id ? { ...t, ...updates } : t));
-      saveTransactions(updated);
-      return updated;
-    });
-  }, [saveTransactions]);
+  const updateTransaction = useCallback(
+    (id: string, updates: Partial<Transaction>) => {
+      setTransactions((prev) => {
+        const updated = prev.map((t) => (t.id === id ? { ...t, ...updates } : t));
+        saveTransactions(updated);
+        return updated;
+      });
+    },
+    [saveTransactions]
+  );
 
-  const updateSettings = useCallback((s: Partial<FinanceSettings>) => {
-    setSettings((prev) => {
-      const updated = { ...prev, ...s };
-      saveSettings(updated);
+  const updateSettings = useCallback(
+    (s: Partial<FinanceSettings>) => {
+      setSettings((prev) => {
+        const updated = { ...prev, ...s };
+        saveSettings(updated);
+        return updated;
+      });
+    },
+    [saveSettings]
+  );
+
+  const setReminder = useCallback((merchant: string) => {
+    setRemindersState((prev) => {
+      const updated = { ...prev, [merchant.toLowerCase()]: true };
+      AsyncStorage.setItem(STORAGE_KEY_REMINDERS, JSON.stringify(updated));
       return updated;
     });
-  }, [saveSettings]);
+  }, []);
 
   const clearAllData = useCallback(() => {
     setTransactions([]);
     setSettings(DEFAULT_SETTINGS);
-    AsyncStorage.multiRemove([STORAGE_KEY_TXN, STORAGE_KEY_SETTINGS]);
+    setRemindersState({});
+    AsyncStorage.multiRemove([STORAGE_KEY_TXN, STORAGE_KEY_SETTINGS, STORAGE_KEY_REMINDERS]);
   }, []);
 
   const monthKey = getCurrentMonthKey();
@@ -158,9 +241,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const daysElapsed = getDaysElapsed();
   const daysInMonth = getDaysInMonth();
   const dailyBurnRate = daysElapsed > 0 ? totalSpent / daysElapsed : 0;
-  const runwayDays = dailyBurnRate > 0
-    ? Math.floor(netBalance / dailyBurnRate)
-    : daysInMonth - daysElapsed;
+  const runwayDays =
+    dailyBurnRate > 0
+      ? Math.floor(netBalance / dailyBurnRate)
+      : daysInMonth - daysElapsed;
+
+  const noSpendStreak = computeNoSpendStreak(transactions);
+  const streakUnlock = getStreakUnlock(noSpendStreak);
+  const detectedSubscriptions = detectSubscriptions(transactions);
 
   return (
     <FinanceContext.Provider
@@ -172,6 +260,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         updateTransaction,
         updateSettings,
         clearAllData,
+        setReminder,
+        reminders,
         currentMonthTransactions,
         netBalance,
         dailyBurnRate,
@@ -180,6 +270,9 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         needsSpent,
         wantsSpent,
         savingsSpent,
+        noSpendStreak,
+        streakUnlock,
+        detectedSubscriptions,
         isLoaded,
       }}
     >
