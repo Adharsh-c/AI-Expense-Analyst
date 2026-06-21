@@ -1,0 +1,8 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "15oYukQB3jlf8BbTGzw4M"
+uri = "file://artifacts/fintrack/assets/images/icon.png"
+type = "image"
+title = "fintrack app icon"

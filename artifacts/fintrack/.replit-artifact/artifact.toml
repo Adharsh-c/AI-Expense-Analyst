@@ -1,0 +1,27 @@
+kind = "mobile"
+previewPath = "/fintrack/"
+title = "FinTrack"
+version = "1.0.0"
+id = "artifacts/fintrack"
+router = "expo-domain"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+ensurePreviewReachable = "/status"
+name = "expo"
+paths = [ "/fintrack/" ]
+localPort = 25574
+
+[services.development]
+run = "pnpm --filter @workspace/fintrack run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/fintrack", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/fintrack", "run", "serve" ]
+
+[services.env]
+PORT = "25574"
+BASE_PATH = "/fintrack/"
