@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type Category = "needs" | "wants" | "savings";
+export type ReimburseTarget = Category | "new_income";
 
 export interface Transaction {
   id: string;
@@ -9,9 +10,26 @@ export interface Transaction {
   merchant: string;
   category: Category;
   date: string;
-  method: "manual" | "upi_paste";
+  method: "manual" | "upi_paste" | "split" | "received";
   p2pFlag: boolean;
   note?: string;
+  // Split tracking
+  splitTotal?: number;
+  splitPeople?: number;
+  splitPending?: number;
+  // Received / reimbursement
+  fromPerson?: string;
+  reimbursesCategory?: ReimburseTarget;
+}
+
+export interface PendingReceivable {
+  id: string;
+  merchant: string;
+  totalAmount: number;
+  userShare: number;
+  pendingAmount: number;
+  participants: number;
+  date: string;
 }
 
 export interface FinanceSettings {
@@ -44,9 +62,15 @@ interface FinanceContextType {
   dailyBurnRate: number;
   runwayDays: number;
   totalSpent: number;
+  totalReceived: number;
   needsSpent: number;
   wantsSpent: number;
   savingsSpent: number;
+  effectiveNeedsSpent: number;
+  effectiveWantsSpent: number;
+  effectiveSavingsSpent: number;
+  pendingReceivables: PendingReceivable[];
+  totalPendingReceivables: number;
   noSpendStreak: number;
   streakUnlock: string | null;
   detectedSubscriptions: DetectedSubscription[];
@@ -91,7 +115,7 @@ function computeNoSpendStreak(transactions: Transaction[]): number {
     const dateStr = d.toISOString().split("T")[0];
     const hasActivity = transactions.some((t) => t.date === dateStr);
     const hasWants = transactions.some(
-      (t) => t.category === "wants" && t.date === dateStr
+      (t) => t.category === "wants" && t.method !== "received" && t.date === dateStr
     );
     if (hasWants) break;
     if (hasActivity) streak++;
@@ -102,7 +126,7 @@ function computeNoSpendStreak(transactions: Transaction[]): number {
 function detectSubscriptions(transactions: Transaction[]): DetectedSubscription[] {
   const map: Record<string, { count: number; total: number; lastDate: string }> = {};
   transactions
-    .filter((t) => t.category === "wants")
+    .filter((t) => t.category === "wants" && t.method !== "received")
     .forEach((t) => {
       const key = t.merchant.toLowerCase().trim();
       if (!map[key]) map[key] = { count: 0, total: 0, lastDate: t.date };
@@ -228,21 +252,59 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     t.date.startsWith(monthKey)
   );
 
-  const needsSpent = currentMonthTransactions
+  // Separate expense vs received transactions
+  const expenseTxns = currentMonthTransactions.filter((t) => t.method !== "received");
+  const receivedTxns = currentMonthTransactions.filter((t) => t.method === "received");
+
+  // Raw category totals (expenses only)
+  const needsSpent = expenseTxns
     .filter((t) => t.category === "needs")
     .reduce((s, t) => s + t.amount, 0);
-  const wantsSpent = currentMonthTransactions
+  const wantsSpent = expenseTxns
     .filter((t) => t.category === "wants")
     .reduce((s, t) => s + t.amount, 0);
-  const savingsSpent = currentMonthTransactions
+  const savingsSpent = expenseTxns
     .filter((t) => t.category === "savings")
     .reduce((s, t) => s + t.amount, 0);
   const totalSpent = needsSpent + wantsSpent + savingsSpent;
 
-  const netBalance = settings.salary + settings.baseCash - totalSpent;
+  // Received money (reimbursements + new income)
+  const totalReceived = receivedTxns.reduce((s, t) => s + t.amount, 0);
+
+  // Per-category reimbursements restore budget headroom
+  const needsReimbursed = receivedTxns
+    .filter((t) => t.reimbursesCategory === "needs")
+    .reduce((s, t) => s + t.amount, 0);
+  const wantsReimbursed = receivedTxns
+    .filter((t) => t.reimbursesCategory === "wants")
+    .reduce((s, t) => s + t.amount, 0);
+  const savingsReimbursed = receivedTxns
+    .filter((t) => t.reimbursesCategory === "savings")
+    .reduce((s, t) => s + t.amount, 0);
+
+  const effectiveNeedsSpent = Math.max(0, needsSpent - needsReimbursed);
+  const effectiveWantsSpent = Math.max(0, wantsSpent - wantsReimbursed);
+  const effectiveSavingsSpent = Math.max(0, savingsSpent - savingsReimbursed);
+
+  // Pending receivables from split transactions
+  const pendingReceivables: PendingReceivable[] = expenseTxns
+    .filter((t) => t.method === "split" && (t.splitPending ?? 0) > 0)
+    .map((t) => ({
+      id: t.id,
+      merchant: t.merchant,
+      totalAmount: t.splitTotal ?? t.amount,
+      userShare: t.amount,
+      pendingAmount: t.splitPending!,
+      participants: Math.max((t.splitPeople ?? 2) - 1, 1),
+      date: t.date,
+    }));
+  const totalPendingReceivables = pendingReceivables.reduce((s, p) => s + p.pendingAmount, 0);
+
+  const netBalance = settings.salary + settings.baseCash + totalReceived - totalSpent;
   const daysElapsed = getDaysElapsed();
   const daysInMonth = getDaysInMonth();
-  const dailyBurnRate = daysElapsed > 0 ? totalSpent / daysElapsed : 0;
+  const effectiveTotalSpent = effectiveNeedsSpent + effectiveWantsSpent + effectiveSavingsSpent;
+  const dailyBurnRate = daysElapsed > 0 ? effectiveTotalSpent / daysElapsed : 0;
   const runwayDays =
     dailyBurnRate > 0
       ? Math.floor(netBalance / dailyBurnRate)
@@ -269,9 +331,15 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         dailyBurnRate,
         runwayDays,
         totalSpent,
+        totalReceived,
         needsSpent,
         wantsSpent,
         savingsSpent,
+        effectiveNeedsSpent,
+        effectiveWantsSpent,
+        effectiveSavingsSpent,
+        pendingReceivables,
+        totalPendingReceivables,
         noSpendStreak,
         streakUnlock,
         detectedSubscriptions,

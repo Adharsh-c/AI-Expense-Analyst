@@ -439,14 +439,84 @@ function buildFallbackResponse(currency: string): Block[] {
     { type: "bullet", text: `"Can I afford ${currency}3,000 right now?"` },
     { type: "bullet", text: "\"Show my financial summary\"" },
     { type: "bullet", text: "\"What is my streak?\"" },
+    { type: "bullet", text: `"Split ${currency}3,000 dinner with 3 friends"` },
+    { type: "bullet", text: `"I received ${currency}1,500 from Amit"` },
     { type: "bullet", text: "Paste any UPI SMS string to auto-parse it" },
+  ];
+}
+
+function buildSplitResponse(
+  text: string,
+  ctx: { currency: string; wantsAllocated: number; effectiveWantsSpent: number }
+): Block[] {
+  const total = parseAmount(text);
+  const friendsMatch =
+    text.match(/(?:with|among|between)\s+(\d+)\s*(?:friends?|people|persons?|others?|guys?)/i) ||
+    text.match(/(\d+)\s*(?:friends?|people|persons?|others?|guys?)/i);
+  const friends = friendsMatch ? parseInt(friendsMatch[1]) : 1;
+  const totalPeople = friends + 1;
+  const c = ctx.currency;
+
+  if (!total) {
+    return [
+      { type: "heading", level: 2, text: "🎴 ACTIVE SPLIT-EXPENSE LEDGER" },
+      { type: "body", text: `**Agent Response:** Couldn't extract the total. Try: "Spent ${c}3,000 on dinner, split with 3 friends".` },
+    ];
+  }
+
+  const userShare = Math.round(total / totalPeople);
+  const pendingAmount = total - userShare;
+  const wantsRemaining = Math.max(0, ctx.wantsAllocated - ctx.effectiveWantsSpent);
+  const canAfford = wantsRemaining >= userShare;
+
+  return [
+    { type: "heading", level: 2, text: "🎴 ACTIVE SPLIT-EXPENSE LEDGER" },
+    { type: "bullet", text: `**Total Event Cost:** ${c}${total.toLocaleString("en-IN")} (shared by ${totalPeople} people)` },
+    { type: "bullet", text: `**Your Personal Share (Deducted from Wants):** ${c}${userShare.toLocaleString("en-IN")}` },
+    { type: "bullet", text: `**Pending Receivables (Owed to You):** ⏳ ${c}${pendingAmount.toLocaleString("en-IN")} from ${friends} friend${friends !== 1 ? "s" : ""}` },
+    { type: "spacer" },
+    {
+      type: "verdict",
+      ok: canAfford,
+      text: canAfford
+        ? `✅ Your share of ${c}${userShare.toLocaleString("en-IN")} is within Wants budget.`
+        : `⚠️ Your share of ${c}${userShare.toLocaleString("en-IN")} exceeds remaining Wants (${c}${wantsRemaining.toLocaleString("en-IN")} left).`,
+    },
+    { type: "body", text: `*Tap **Log Split** in Transactions to record this and track the pending ${c}${pendingAmount.toLocaleString("en-IN")} receivable.*` },
+  ];
+}
+
+function buildReceivedResponse(text: string, ctx: { currency: string }): Block[] {
+  const amount = parseAmount(text);
+  const fromMatch = text.match(/from\s+([A-Za-z][a-z]+|[A-Z][A-Z]+|\w{2,})/i);
+  const fromPerson = fromMatch ? fromMatch[1] : "your contact";
+  const c = ctx.currency;
+
+  if (!amount) {
+    return [
+      { type: "heading", level: 2, text: "🚨 RETRO-ACTIVE RECONCILIATION PROMPT" },
+      { type: "body", text: `**Agent Response:** Couldn't detect an amount. Try: "I received ${c}1,500 from Amit".` },
+    ];
+  }
+
+  return [
+    { type: "heading", level: 2, text: "🚨 RETRO-ACTIVE RECONCILIATION PROMPT" },
+    { type: "verdict", ok: null, text: "🔍 Income Source Verification Required" },
+    { type: "body", text: `I've detected an incoming transfer of **${c}${amount.toLocaleString("en-IN")}** from **${fromPerson}**.` },
+    { type: "spacer" },
+    { type: "body", text: "To accurately restore your budget, tell me: **Which past expense is this money reimbursing?**" },
+    { type: "bullet", text: "**Needs** — shared electricity bill, rent split, groceries, commute" },
+    { type: "bullet", text: "**Wants** — last week's dinner, outing, shared subscription" },
+    { type: "bullet", text: "**New Income** — fresh money, not a reimbursement for a past spend" },
+    { type: "spacer" },
+    { type: "body", text: `*Tap **Got Money** in Transactions → select which bucket this restores. The ${c}${amount.toLocaleString("en-IN")} will be subtracted from that category's spent total.*` },
   ];
 }
 
 // ─────────────────────────────────────────────
 // Main screen
 // ─────────────────────────────────────────────
-const SUGGESTIONS = ["Show summary", "What's my streak?", "Paste UPI SMS"];
+const SUGGESTIONS = ["Show summary", "What's my streak?", "Split ₹3,000 dinner with 3 friends", "I received ₹1,500 from Amit"];
 
 export default function AdvisorScreen() {
   const colors = useColors();
@@ -459,6 +529,7 @@ export default function AdvisorScreen() {
   const {
     settings, netBalance, dailyBurnRate, runwayDays,
     needsSpent, wantsSpent, savingsSpent,
+    effectiveWantsSpent,
     currentMonthTransactions, noSpendStreak, streakUnlock,
     detectedSubscriptions, reminders, setReminder, addTransaction,
   } = finance;
@@ -496,6 +567,19 @@ export default function AdvisorScreen() {
       (q.length > 30 && /(?:debited?|upi|rs\.?|₹|credited?|deducted|account|bank)/i.test(q)) ||
       /debited?\s*(?:rs\.?|₹|inr)/i.test(q);
 
+    // Received / reimbursement
+    const isReceived =
+      /(?:received|got back)\s+(?:₹|rs\.?|inr)?\s*[\d,]+/i.test(q) ||
+      /(?:₹|rs\.?|inr)\s*[\d,]+\s*from\s+\w+/i.test(q) ||
+      /^i\s+(?:received|got)\b/i.test(lower);
+
+    // Split expense
+    const isSplit =
+      /split\s+(?:with|among|between)/i.test(lower) ||
+      /(?:dinner|lunch|bill|outing|restaurant|food|meal).*split/i.test(lower) ||
+      /split.*(?:dinner|lunch|bill|outing|restaurant|food|meal)/i.test(lower) ||
+      (/split/i.test(lower) && parseAmount(q) !== null && /(?:friends?|people|persons?)/i.test(lower));
+
     // Purchase feasibility
     const isPurchase =
       /can i (buy|afford|spend|get|purchase)/i.test(lower) ||
@@ -523,6 +607,10 @@ export default function AdvisorScreen() {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
       blocks = buildIngestionResponse(q);
+    } else if (isReceived) {
+      blocks = buildReceivedResponse(q, { currency });
+    } else if (isSplit) {
+      blocks = buildSplitResponse(q, { currency, wantsAllocated, effectiveWantsSpent });
     } else if (isPurchase || parseAmount(lower) !== null) {
       blocks = buildWalletResponse(q, { currency, netBalance, dailyBurnRate, runwayDays });
     } else if (isSummary) {
@@ -545,7 +633,7 @@ export default function AdvisorScreen() {
 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     pushMessages(q, blocks);
-  }, [input, currency, netBalance, dailyBurnRate, runwayDays, totalIncome, needsSpent, wantsSpent, savingsSpent, needsAllocated, wantsAllocated, savingsAllocated, savingsGoalName, savingsGoalTarget, goalProgress, noSpendStreak, streakUnlock, currentMonthTransactions, addTransaction, pushMessages]);
+  }, [input, currency, netBalance, dailyBurnRate, runwayDays, totalIncome, needsSpent, wantsSpent, savingsSpent, effectiveWantsSpent, needsAllocated, wantsAllocated, savingsAllocated, savingsGoalName, savingsGoalTarget, goalProgress, noSpendStreak, streakUnlock, currentMonthTransactions, addTransaction, pushMessages]);
 
   const handleQuickSummary = useCallback(() => {
     const blocks = buildSummaryResponse({

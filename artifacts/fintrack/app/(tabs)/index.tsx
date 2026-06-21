@@ -80,9 +80,15 @@ export default function DashboardScreen() {
     dailyBurnRate,
     runwayDays,
     totalSpent,
+    totalReceived,
     needsSpent,
     wantsSpent,
     savingsSpent,
+    effectiveNeedsSpent,
+    effectiveWantsSpent,
+    effectiveSavingsSpent,
+    pendingReceivables,
+    totalPendingReceivables,
     currentMonthTransactions,
   } = useFinance();
 
@@ -99,9 +105,9 @@ export default function DashboardScreen() {
 
   const p2pFlags = currentMonthTransactions.filter((t) => t.p2pFlag);
   const overBudgetCategories: string[] = [];
-  if (needsSpent > needsAllocated && needsAllocated > 0) overBudgetCategories.push("Needs");
-  if (wantsSpent > wantsAllocated && wantsAllocated > 0) overBudgetCategories.push("Wants");
-  if (savingsSpent > savingsAllocated && savingsAllocated > 0) overBudgetCategories.push("Savings");
+  if (effectiveNeedsSpent > needsAllocated && needsAllocated > 0) overBudgetCategories.push("Needs");
+  if (effectiveWantsSpent > wantsAllocated && wantsAllocated > 0) overBudgetCategories.push("Wants");
+  if (effectiveSavingsSpent > savingsAllocated && savingsAllocated > 0) overBudgetCategories.push("Savings");
 
   const tabBarH = Platform.OS === "web" ? (isSmall ? 76 : 84) : 80;
   const topPad = insets.top + (Platform.OS === "web" ? 20 : 0) + 16;
@@ -148,7 +154,7 @@ export default function DashboardScreen() {
           <View style={styles.heroStat}>
             <Feather name="arrow-up-circle" size={12} color={colors.primaryForeground} style={{ opacity: 0.7 }} />
             <Text style={[styles.heroStatText, { color: colors.primaryForeground, opacity: 0.85, fontSize: fs(12) }]}>
-              {currency}{totalIncome.toLocaleString("en-IN")} inflow
+              {currency}{(totalIncome + totalReceived).toLocaleString("en-IN")} inflow
             </Text>
           </View>
         </View>
@@ -206,12 +212,42 @@ export default function DashboardScreen() {
           </Text>
         ) : (
           <>
-            <CategoryBar label="Needs" spent={needsSpent} allocated={needsAllocated} target={50} barColor={colors.needs} currency={currency} />
-            <CategoryBar label="Wants" spent={wantsSpent} allocated={wantsAllocated} target={30} barColor={colors.wants} currency={currency} />
-            <CategoryBar label="Savings" spent={savingsSpent} allocated={savingsAllocated} target={20} barColor={colors.savings} currency={currency} />
+            <CategoryBar label="Needs" spent={effectiveNeedsSpent} allocated={needsAllocated} target={50} barColor={colors.needs} currency={currency} />
+            <CategoryBar label="Wants" spent={effectiveWantsSpent} allocated={wantsAllocated} target={30} barColor={colors.wants} currency={currency} />
+            <CategoryBar label="Savings" spent={effectiveSavingsSpent} allocated={savingsAllocated} target={20} barColor={colors.savings} currency={currency} />
           </>
         )}
       </View>
+
+      {/* Pending Receivables */}
+      {pendingReceivables.length > 0 && (
+        <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 4 }}>
+            <Feather name="clock" size={fs(14)} color={colors.savings} />
+            <Text style={[styles.sectionTitle, { color: colors.foreground, fontSize: fs(14) }]}>
+              Pending Receivables ({pendingReceivables.length})
+            </Text>
+            <Text style={[{ color: colors.savings, fontFamily: "Inter_600SemiBold", marginLeft: "auto", fontSize: fs(14) }]}>
+              {currency}{totalPendingReceivables.toLocaleString("en-IN")}
+            </Text>
+          </View>
+          {pendingReceivables.map((r) => (
+            <View key={r.id} style={[styles.receivableRow, { backgroundColor: colors.savings + "14", borderColor: colors.savings + "35" }]}>
+              <View>
+                <Text style={[{ color: colors.foreground, fontFamily: "Inter_500Medium", fontSize: fs(13) }]} numberOfLines={1}>
+                  {r.merchant}
+                </Text>
+                <Text style={[{ color: colors.mutedForeground, fontFamily: "Inter_400Regular", fontSize: fs(11) }]}>
+                  {r.participants} friend{r.participants !== 1 ? "s" : ""} · total {currency}{r.totalAmount.toLocaleString("en-IN")}
+                </Text>
+              </View>
+              <Text style={[{ color: colors.savings, fontFamily: "Inter_700Bold", fontSize: fs(14) }]}>
+                ⏳ {currency}{r.pendingAmount.toLocaleString("en-IN")}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
 
       {/* All clear */}
       {overBudgetCategories.length === 0 && p2pFlags.length === 0 && totalSpent > 0 && (
@@ -255,6 +291,7 @@ const styles = StyleSheet.create({
   barTrack: { height: 6, borderRadius: 3, overflow: "hidden" },
   barFill: { height: 6, borderRadius: 3 },
   catPct: { fontFamily: "Inter_400Regular" },
+  receivableRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 10, borderRadius: 10, borderWidth: 1, marginTop: 6 },
   alertBox: { borderRadius: 12, padding: 12, borderWidth: 1, gap: 2 },
   alertTitle: { fontFamily: "Inter_600SemiBold" },
   alertItem: { fontFamily: "Inter_400Regular", lineHeight: 20 },

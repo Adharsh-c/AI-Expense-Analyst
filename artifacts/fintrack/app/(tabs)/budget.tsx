@@ -75,7 +75,9 @@ export default function BudgetScreen() {
   const insets = useSafeAreaInsets();
   const { fs, sp, isSmall } = useScaling();
   const {
-    settings, needsSpent, wantsSpent, savingsSpent, currentMonthTransactions,
+    settings, needsSpent, wantsSpent, savingsSpent,
+    effectiveNeedsSpent, effectiveWantsSpent, effectiveSavingsSpent,
+    currentMonthTransactions,
   } = useFinance();
 
   const { salary, currency, savingsGoalName, savingsGoalTarget } = settings;
@@ -126,9 +128,9 @@ export default function BudgetScreen() {
         </View>
       ) : (
         <>
-          <BudgetCard title="Needs" allocated={needsAllocated} spent={needsSpent} color={colors.needs} currency={currency} target={50} />
-          <BudgetCard title="Wants" allocated={wantsAllocated} spent={wantsSpent} color={colors.wants} currency={currency} target={30} />
-          <BudgetCard title="Savings" allocated={savingsAllocated} spent={savingsSpent} color={colors.savings} currency={currency} target={20} />
+          <BudgetCard title="Needs" allocated={needsAllocated} spent={effectiveNeedsSpent} color={colors.needs} currency={currency} target={50} />
+          <BudgetCard title="Wants" allocated={wantsAllocated} spent={effectiveWantsSpent} color={colors.wants} currency={currency} target={30} />
+          <BudgetCard title="Savings" allocated={savingsAllocated} spent={effectiveSavingsSpent} color={colors.savings} currency={currency} target={20} />
         </>
       )}
 
