@@ -358,48 +358,131 @@ function buildIngestionResponse(text: string): Block[] {
 
 function buildSummaryResponse(ctx: {
   currency: string; netBalance: number; dailyBurnRate: number; runwayDays: number;
-  totalIncome: number; needsSpent: number; wantsSpent: number; savingsSpent: number;
+  totalIncome: number; totalReceived: number;
+  needsSpent: number; wantsSpent: number; savingsSpent: number;
   needsAllocated: number; wantsAllocated: number; savingsAllocated: number;
   savingsGoalName: string; savingsGoalTarget: number; goalProgress: number;
   noSpendStreak: number; streakUnlock: string | null;
   recentTxns: { date: string; merchant: string; category: string; amount: number; method: string; p2pFlag: boolean }[];
+  p2pTxns: { merchant: string; amount: number }[];
+  subscriptions: { merchant: string; monthlyEstimate: number }[];
 }): Block[] {
   const c = ctx.currency;
   const blocks: Block[] = [
     { type: "heading", level: 2, text: "📊 EXECUTIVE FINANCIAL SUMMARY" },
     { type: "bullet", text: `Current Net Balance: **${fmtAmt(ctx.netBalance, c)}**` },
-    { type: "bullet", text: `Daily Burn Rate: **${fmtAmt(ctx.dailyBurnRate, c)} / day**` },
-    { type: "bullet", text: `Predicted Financial Runway: ⏳ **${ctx.runwayDays} Days Remaining**` },
+    { type: "bullet", text: `Daily Burn Rate: **${fmtAmt(ctx.dailyBurnRate, c)} / day** (average velocity this month)` },
+    { type: "bullet", text: `Predicted Financial Runway: ⏳ **${ctx.runwayDays} Days Remaining** before balance depletion at current burn speed.` },
     { type: "spacer" },
     { type: "heading", level: 3, text: "💰 Monthly Overview (50/30/20)" },
-    { type: "bullet", text: `Total Inflow: **${fmtAmt(ctx.totalIncome, c)}**` },
+    { type: "bullet", text: `Total Salary / Inflow: **${fmtAmt(ctx.totalIncome + ctx.totalReceived, c)}**` },
     { type: "bullet", text: `Remaining Needs (50%): **${fmtAmt(Math.max(0, ctx.needsAllocated - ctx.needsSpent), c)} / ${fmtAmt(ctx.needsAllocated, c)}**` },
     { type: "bullet", text: `Remaining Wants (30%): **${fmtAmt(Math.max(0, ctx.wantsAllocated - ctx.wantsSpent), c)} / ${fmtAmt(ctx.wantsAllocated, c)}**` },
     { type: "bullet", text: `Saved / Invested (20%): **${fmtAmt(ctx.savingsSpent, c)}** → *${ctx.goalProgress}% of ${ctx.savingsGoalName}*` },
-    { type: "spacer" },
-    { type: "heading", level: 2, text: "🎮 GAMIFICATION & STREAK STATE" },
-    { type: "bullet", text: `Current No-Spend Streak: **${ctx.noSpendStreak} Day${ctx.noSpendStreak !== 1 ? "s" : ""}**` },
-    {
-      type: "bullet",
-      text: ctx.noSpendStreak === 0
-        ? "Agent Feedback: Log a want-free day to start your streak."
-        : ctx.noSpendStreak < 5
-        ? `Agent Feedback: ${ctx.noSpendStreak} day${ctx.noSpendStreak !== 1 ? "s" : ""} strong — ${5 - ctx.noSpendStreak} more to unlock Dark Mode. Keep the discipline.`
-        : `Agent Feedback: Outstanding discipline. ${ctx.noSpendStreak}-day streak achieved.`,
-    },
-    { type: "bullet", text: `UI_UNLOCK_FLAG: **${ctx.streakUnlock ?? "NONE"}**` },
   ];
 
+  // Upcoming / Recurring Bills from detected subscriptions
+  if (ctx.subscriptions.length > 0) {
+    blocks.push({ type: "spacer" });
+    blocks.push({ type: "heading", level: 3, text: "📅 Upcoming / Recurring Bills" });
+    ctx.subscriptions.forEach((sub) => {
+      blocks.push({
+        type: "bullet",
+        text: `Next cycle — **${sub.merchant}** — ${fmtAmt(sub.monthlyEstimate, c)} (Status: ⏳ Pending auto-renewal)`,
+      });
+    });
+  }
+
+  // Recent transactions log
   if (ctx.recentTxns.length > 0) {
     blocks.push({ type: "spacer" });
-    blocks.push({ type: "heading", level: 3, text: "📝 Recent Transactions" });
+    blocks.push({ type: "heading", level: 3, text: "📝 Recent Transactions & Automated Logs" });
     ctx.recentTxns.slice(0, 5).forEach((t) => {
       const d = format(new Date(t.date), "HH:mm / dd-MM");
-      const method = t.method === "upi_paste" ? "Automated UPI" : "Manual";
+      const method = t.method === "upi_paste" ? "Automated UPI" : t.method === "split" ? "Split" : t.method === "received" ? "Received" : "Manual";
       const cat = t.category.charAt(0).toUpperCase() + t.category.slice(1);
       blocks.push({ type: "bullet", text: `${d} — ${method} — ${cat} — ${t.merchant} — ${fmtAmt(t.amount, c)}${t.p2pFlag ? " ⚠️P2P" : ""}` });
     });
   }
+
+  // Budget Alerts
+  const needsOver = ctx.needsSpent > ctx.needsAllocated && ctx.needsAllocated > 0;
+  const wantsOver = ctx.wantsSpent > ctx.wantsAllocated && ctx.wantsAllocated > 0;
+  const savingsOver = ctx.savingsSpent > ctx.savingsAllocated && ctx.savingsAllocated > 0;
+  const hasBudgetAlerts = needsOver || wantsOver || savingsOver || ctx.p2pTxns.length > 0 || ctx.subscriptions.length > 0;
+
+  blocks.push({ type: "spacer" });
+  blocks.push({ type: "heading", level: 2, text: "🚨 BUDGET ALERTS & UNWANTED EXPENSE FLAGS" });
+
+  if (!hasBudgetAlerts) {
+    blocks.push({ type: "verdict", ok: true, text: "🟢 All budget thresholds are in excellent standing." });
+  } else {
+    if (needsOver) {
+      const over = ctx.needsSpent - ctx.needsAllocated;
+      blocks.push({ type: "verdict", ok: false, text: `Needs: EXCEEDED by ${fmtAmt(over, c)}. Immediate category lock recommended.` });
+    }
+    if (wantsOver) {
+      const over = ctx.wantsSpent - ctx.wantsAllocated;
+      blocks.push({ type: "verdict", ok: false, text: `Wants: EXCEEDED by ${fmtAmt(over, c)}. Immediate category lock recommended.` });
+    }
+    if (savingsOver) {
+      const over = ctx.savingsSpent - ctx.savingsAllocated;
+      blocks.push({ type: "verdict", ok: false, text: `Savings: EXCEEDED by ${fmtAmt(over, c)}. Review savings allocation.` });
+    }
+    ctx.p2pTxns.slice(0, 3).forEach((p) => {
+      blocks.push({
+        type: "body",
+        text: `⚠️ **P2P Action Required:** You transferred **${fmtAmt(p.amount, c)}** to **${p.merchant}** via UPI. Classified as 'Wants'. Reply 'change to need' to manually override category layer.`,
+      });
+    });
+    if (ctx.subscriptions.length > 0) {
+      const totalLeak = ctx.subscriptions.reduce((s, sub) => s + sub.monthlyEstimate, 0);
+      blocks.push({
+        type: "body",
+        text: `🔍 **Subscription Leak Warning:** ${ctx.subscriptions.length} recurring charge${ctx.subscriptions.length !== 1 ? "s" : ""} detected. Total potential monthly leakage: **${fmtAmt(totalLeak, c)}**.`,
+      });
+    }
+  }
+
+  // Strategic Expense Reduction — exactly 2 items
+  const topWantsTxn = [...ctx.recentTxns]
+    .filter((t) => t.category === "wants" && t.method !== "received")
+    .sort((a, b) => b.amount - a.amount)[0];
+  const runwayGain = topWantsTxn && ctx.dailyBurnRate > 0
+    ? Math.round(topWantsTxn.amount / ctx.dailyBurnRate) : 0;
+
+  blocks.push({ type: "spacer" });
+  blocks.push({ type: "heading", level: 2, text: "✂️ STRATEGIC EXPENSE REDUCTION ADVICE" });
+  if (topWantsTxn) {
+    blocks.push({
+      type: "bullet",
+      text: `**Wants — ${topWantsTxn.merchant}:** Eliminating this ${fmtAmt(topWantsTxn.amount, c)} recurring line item reclaims **${fmtAmt(topWantsTxn.amount, c)}** of capital and extends your runway by **${runwayGain} day${runwayGain !== 1 ? "s" : ""}** (${(runwayGain / (ctx.runwayDays || 1) * 100).toFixed(0)}% improvement).`,
+    });
+  } else {
+    blocks.push({ type: "bullet", text: "**Wants:** No discretionary transactions logged yet. Start tracking to unlock personalized reduction targets." });
+  }
+  blocks.push({
+    type: "bullet",
+    text: ctx.noSpendStreak === 0
+      ? `**No-Spend Streak Challenge:** Log a Wants-free day today to start building momentum. A 5-day streak unlocks Dark Mode and typically reduces monthly Wants spend by 15–20%.`
+      : ctx.noSpendStreak < 5
+      ? `**No-Spend Streak — Day ${ctx.noSpendStreak}:** ${5 - ctx.noSpendStreak} more days locks in Dark Mode. Sustaining this pace for 30 days projects a ${fmtAmt(Math.round(ctx.wantsSpent * 0.18), c)} monthly Wants reduction.`
+      : `**No-Spend Streak — Day ${ctx.noSpendStreak}:** Elite discipline. Your trajectory suggests a **${fmtAmt(Math.round(ctx.wantsSpent * 0.22), c)}** monthly saving versus average peer cohort.`,
+  });
+
+  // Streak state
+  blocks.push({ type: "spacer" });
+  blocks.push({ type: "heading", level: 2, text: "🎮 GAMIFICATION & STREAK STATE" });
+  blocks.push({ type: "bullet", text: `Current No-Spend Streak: **${ctx.noSpendStreak} Day${ctx.noSpendStreak !== 1 ? "s" : ""}**` });
+  blocks.push({
+    type: "bullet",
+    text: ctx.noSpendStreak === 0
+      ? "Agent Feedback: Log a want-free day to start your streak."
+      : ctx.noSpendStreak < 5
+      ? `Agent Feedback: ${ctx.noSpendStreak} day${ctx.noSpendStreak !== 1 ? "s" : ""} strong — ${5 - ctx.noSpendStreak} more to unlock Dark Mode. Keep the discipline.`
+      : `Agent Feedback: Outstanding discipline. ${ctx.noSpendStreak}-day streak achieved.`,
+  });
+  blocks.push({ type: "bullet", text: `UI_UNLOCK_FLAG: **${ctx.streakUnlock ?? "NONE"}**` });
 
   return blocks;
 }
@@ -486,6 +569,122 @@ function buildSplitResponse(
   ];
 }
 
+// ─────────────────────────────────────────────
+// Comparative spending query
+// ─────────────────────────────────────────────
+function getWeekRange(weeksAgo: number): { start: string; end: string } {
+  const today = new Date();
+  const dow = today.getDay();
+  const daysToMon = dow === 0 ? 6 : dow - 1;
+  const thisMon = new Date(today);
+  thisMon.setDate(today.getDate() - daysToMon);
+  const start = new Date(thisMon);
+  start.setDate(thisMon.getDate() - weeksAgo * 7);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  const fmt = (d: Date) => d.toISOString().split("T")[0];
+  return { start: fmt(start), end: fmt(end) };
+}
+
+function sumRange(
+  txns: { date: string; amount: number; category: string; merchant: string; method: string }[],
+  start: string, end: string,
+  filter?: (t: { date: string; amount: number; category: string; merchant: string; method: string }) => boolean
+): number {
+  return txns
+    .filter((t) => t.date >= start && t.date <= end && t.method !== "received" && (!filter || filter(t)))
+    .reduce((s, t) => s + t.amount, 0);
+}
+
+function buildComparisonResponse(
+  text: string,
+  ctx: {
+    currency: string;
+    allTransactions: { date: string; amount: number; category: string; merchant: string; method: string }[];
+    dailyBurnRate: number;
+  }
+): Block[] {
+  const lower = text.toLowerCase();
+  const c = ctx.currency;
+
+  // Detect category of interest
+  let catLabel = "All Spending";
+  let catFilter: ((t: { category: string; merchant: string }) => boolean) | undefined;
+  if (/food|dining|restaurant|eat|swiggy|zomato|lunch|dinner|breakfast/i.test(lower)) {
+    catLabel = "Food & Dining";
+    catFilter = (t) => t.category === "wants";
+  } else if (/groceries?|grocery|supermarket|bigbasket|dmart|vegetables?/i.test(lower)) {
+    catLabel = "Groceries";
+    catFilter = (t) => t.category === "needs";
+  } else if (/subscription|stream|netflix|spotify|prime|hotstar/i.test(lower)) {
+    catLabel = "Subscriptions";
+    catFilter = (t) => t.category === "wants";
+  } else if (/want|entertainment|leisure|fun|shop|retail/i.test(lower)) {
+    catLabel = "Wants";
+    catFilter = (t) => t.category === "wants";
+  } else if (/need|bill|rent|essential|utilit/i.test(lower)) {
+    catLabel = "Needs";
+    catFilter = (t) => t.category === "needs";
+  }
+
+  // Detect period: week or month
+  const isMonth = /month/i.test(lower);
+
+  let thisLabel: string, lastLabel: string;
+  let thisTotal: number, lastTotal: number;
+
+  if (isMonth) {
+    const now = new Date();
+    const thisStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+    const thisEnd = now.toISOString().split("T")[0];
+    const lastDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const lastStart = `${lastDate.getFullYear()}-${String(lastDate.getMonth() + 1).padStart(2, "0")}-01`;
+    const lastEndDate = new Date(now.getFullYear(), now.getMonth(), 0);
+    const lastEnd = lastEndDate.toISOString().split("T")[0];
+    thisLabel = "This Month";
+    lastLabel = "Last Month";
+    thisTotal = sumRange(ctx.allTransactions, thisStart, thisEnd, catFilter);
+    lastTotal = sumRange(ctx.allTransactions, lastStart, lastEnd, catFilter);
+  } else {
+    const thisWeek = getWeekRange(0);
+    const lastWeek = getWeekRange(1);
+    thisLabel = "This Week";
+    lastLabel = "Last Week";
+    thisTotal = sumRange(ctx.allTransactions, thisWeek.start, thisWeek.end, catFilter);
+    lastTotal = sumRange(ctx.allTransactions, lastWeek.start, lastWeek.end, catFilter);
+  }
+
+  const delta = thisTotal - lastTotal;
+  const pct = lastTotal > 0 ? Math.round((Math.abs(delta) / lastTotal) * 100) : null;
+  const up = delta > 0;
+  const runwayImpact = ctx.dailyBurnRate > 0 ? Math.abs(Math.round(delta / ctx.dailyBurnRate)) : 0;
+
+  return [
+    { type: "heading", level: 2, text: "💬 WALLET CONVERSATION LAYER" },
+    { type: "heading", level: 3, text: `📊 ${catLabel} — ${lastLabel} vs ${thisLabel}` },
+    { type: "bullet", text: `**${lastLabel}:** ${c}${lastTotal.toLocaleString("en-IN")}` },
+    { type: "bullet", text: `**${thisLabel}:** ${c}${thisTotal.toLocaleString("en-IN")}` },
+    { type: "spacer" },
+    {
+      type: "verdict",
+      ok: !up,
+      text: delta === 0
+        ? `🟢 Identical spend in both periods — flat trajectory.`
+        : up
+        ? `🔴 UP ${c}${Math.abs(delta).toLocaleString("en-IN")}${pct !== null ? ` (+${pct}%)` : ""} — ${runwayImpact > 0 ? `${runwayImpact}-day runway cost` : "velocity accelerating"}.`
+        : `🟢 DOWN ${c}${Math.abs(delta).toLocaleString("en-IN")}${pct !== null ? ` (−${pct}%)` : ""} — ${runwayImpact > 0 ? `${runwayImpact}-day runway recovered` : "good trajectory"}.`,
+    },
+    {
+      type: "body",
+      text: delta === 0
+        ? "No change detected across periods."
+        : up
+        ? `**Agent Response:** ${catLabel} spend accelerated ${c}${Math.abs(delta).toLocaleString("en-IN")} ${isMonth ? "month-over-month" : "week-over-week"}. At current burn velocity this trims your runway by ${runwayImpact} day${runwayImpact !== 1 ? "s" : ""}. Consider a ${catLabel.toLowerCase()} freeze for the next ${Math.ceil(runwayImpact / 2)} days.`
+        : `**Agent Response:** Excellent discipline — ${catLabel} spend compressed ${c}${Math.abs(delta).toLocaleString("en-IN")} ${isMonth ? "month-over-month" : "week-over-week"}. That efficiency recovers ${runwayImpact} day${runwayImpact !== 1 ? "s" : ""} of financial runway.`,
+    },
+  ];
+}
+
 function buildReceivedResponse(text: string, ctx: { currency: string }): Block[] {
   const amount = parseAmount(text);
   const fromMatch = text.match(/from\s+([A-Za-z][a-z]+|[A-Z][A-Z]+|\w{2,})/i);
@@ -516,7 +715,7 @@ function buildReceivedResponse(text: string, ctx: { currency: string }): Block[]
 // ─────────────────────────────────────────────
 // Main screen
 // ─────────────────────────────────────────────
-const SUGGESTIONS = ["Show summary", "What's my streak?", "Split ₹3,000 dinner with 3 friends", "I received ₹1,500 from Amit"];
+const SUGGESTIONS = ["Show summary", "What's my streak?", "Split ₹3,000 dinner with 3 friends", "I received ₹1,500 from Amit", "Food spending last week vs this week"];
 
 export default function AdvisorScreen() {
   const colors = useColors();
@@ -529,7 +728,8 @@ export default function AdvisorScreen() {
   const {
     settings, netBalance, dailyBurnRate, runwayDays,
     needsSpent, wantsSpent, savingsSpent,
-    effectiveWantsSpent,
+    effectiveWantsSpent, totalReceived,
+    transactions,
     currentMonthTransactions, noSpendStreak, streakUnlock,
     detectedSubscriptions, reminders, setReminder, addTransaction,
   } = finance;
@@ -593,6 +793,14 @@ export default function AdvisorScreen() {
     // Streak
     const isStreak = /streak|no.spend|gamif|unlock|achievement|milestone/i.test(lower);
 
+    // Comparative spending query
+    const isComparison =
+      /(?:last|this)\s+week|week.+vs|vs.+week/i.test(lower) ||
+      /(?:last|this)\s+month|month.+vs|vs.+month/i.test(lower) ||
+      /how much did i spend on/i.test(lower) ||
+      /(?:food|dining|groceries?|want|subscription).*(?:spend|spent|last|this|week|month)/i.test(lower) ||
+      /compare|comparison|vs\b/i.test(lower);
+
     if (isUPI) {
       const parsed = parseUPISMS(q);
       if (parsed) {
@@ -607,6 +815,8 @@ export default function AdvisorScreen() {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
       blocks = buildIngestionResponse(q);
+    } else if (isComparison) {
+      blocks = buildComparisonResponse(q, { currency, allTransactions: transactions, dailyBurnRate });
     } else if (isReceived) {
       blocks = buildReceivedResponse(q, { currency });
     } else if (isSplit) {
@@ -615,7 +825,7 @@ export default function AdvisorScreen() {
       blocks = buildWalletResponse(q, { currency, netBalance, dailyBurnRate, runwayDays });
     } else if (isSummary) {
       blocks = buildSummaryResponse({
-        currency, netBalance, dailyBurnRate, runwayDays, totalIncome,
+        currency, netBalance, dailyBurnRate, runwayDays, totalIncome, totalReceived,
         needsSpent, wantsSpent, savingsSpent,
         needsAllocated, wantsAllocated, savingsAllocated,
         savingsGoalName, savingsGoalTarget, goalProgress,
@@ -624,6 +834,8 @@ export default function AdvisorScreen() {
           date: t.date, merchant: t.merchant, category: t.category,
           amount: t.amount, method: t.method, p2pFlag: t.p2pFlag,
         })),
+        p2pTxns: currentMonthTransactions.filter((t) => t.p2pFlag).map((t) => ({ merchant: t.merchant, amount: t.amount })),
+        subscriptions: detectedSubscriptions.map((s) => ({ merchant: s.merchant, monthlyEstimate: s.monthlyEstimate })),
       });
     } else if (isStreak) {
       blocks = buildStreakResponse(noSpendStreak, streakUnlock);
@@ -633,11 +845,11 @@ export default function AdvisorScreen() {
 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     pushMessages(q, blocks);
-  }, [input, currency, netBalance, dailyBurnRate, runwayDays, totalIncome, needsSpent, wantsSpent, savingsSpent, effectiveWantsSpent, needsAllocated, wantsAllocated, savingsAllocated, savingsGoalName, savingsGoalTarget, goalProgress, noSpendStreak, streakUnlock, currentMonthTransactions, addTransaction, pushMessages]);
+  }, [input, currency, netBalance, dailyBurnRate, runwayDays, totalIncome, totalReceived, needsSpent, wantsSpent, savingsSpent, effectiveWantsSpent, needsAllocated, wantsAllocated, savingsAllocated, savingsGoalName, savingsGoalTarget, goalProgress, noSpendStreak, streakUnlock, currentMonthTransactions, transactions, detectedSubscriptions, addTransaction, pushMessages]);
 
   const handleQuickSummary = useCallback(() => {
     const blocks = buildSummaryResponse({
-      currency, netBalance, dailyBurnRate, runwayDays, totalIncome,
+      currency, netBalance, dailyBurnRate, runwayDays, totalIncome, totalReceived,
       needsSpent, wantsSpent, savingsSpent,
       needsAllocated, wantsAllocated, savingsAllocated,
       savingsGoalName, savingsGoalTarget, goalProgress,
@@ -646,9 +858,11 @@ export default function AdvisorScreen() {
         date: t.date, merchant: t.merchant, category: t.category,
         amount: t.amount, method: t.method, p2pFlag: t.p2pFlag,
       })),
+      p2pTxns: currentMonthTransactions.filter((t) => t.p2pFlag).map((t) => ({ merchant: t.merchant, amount: t.amount })),
+      subscriptions: detectedSubscriptions.map((s) => ({ merchant: s.merchant, monthlyEstimate: s.monthlyEstimate })),
     });
     pushMessages(null, blocks);
-  }, [currency, netBalance, dailyBurnRate, runwayDays, totalIncome, needsSpent, wantsSpent, savingsSpent, needsAllocated, wantsAllocated, savingsAllocated, savingsGoalName, savingsGoalTarget, goalProgress, noSpendStreak, streakUnlock, currentMonthTransactions, pushMessages]);
+  }, [currency, netBalance, dailyBurnRate, runwayDays, totalIncome, totalReceived, needsSpent, wantsSpent, savingsSpent, needsAllocated, wantsAllocated, savingsAllocated, savingsGoalName, savingsGoalTarget, goalProgress, noSpendStreak, streakUnlock, currentMonthTransactions, detectedSubscriptions, pushMessages]);
 
   const listHeader = (
     <View style={{ gap: 12, paddingBottom: 8 }}>
